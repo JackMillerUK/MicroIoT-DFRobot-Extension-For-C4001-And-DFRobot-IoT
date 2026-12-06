@@ -1451,9 +1451,10 @@ namespace microIoT {
     //% line.min=0 line.max=7
     //% blockId=c4001_oled_text
     //% block="OLED show text %text|on line %line"
-    export function c4001_showText(line: number, text: string): void {
-        microIoT_showUserText(line, text)
-    }
+   export function c4001_showText(text: string, line: number): void {
+    microIoT_showUserText(line, text)
+   }
+
 
     /**
      * Display a number (e.g., speed or distance) on the micro:IoT OLED screen.
