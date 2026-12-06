@@ -1237,5 +1237,260 @@ namespace microIoT {
         }
         microIoT_setIndexColor(pin, 0, _len,0);
     }
+    // =========================================================================
+    // DFRobot Gravity C4001 24GHz mmWave Human Presence & Speed Sensor (SEN0610)
+    // =========================================================================
+
+    export enum C4001Address {
+        //% block="0x2A (Default)"
+        Addr2A = 0x2A,
+        //% block="0x2B"
+        Addr2B = 0x2B
+    }
+
+    export enum C4001Mode {
+        //% block="Speed & Ranging"
+        SpeedRanging = 0x01,
+        //% block="Presence Detection"
+        Presence = 0x00
+    }
+
+    export enum C4001DistUnit {
+        //% block="m"
+        Meters = 0,
+        //% block="cm"
+        Centimeters = 1
+    }
+
+    export enum C4001SpeedUnit {
+        //% block="mph"
+        MPH = 0,
+        //% block="m/s"
+        MS = 1,
+        //% block="cm/s"
+        CMS = 2
+    }
+
+    let c4001Addr = 0x2A
+
+    function c4001WriteReg(reg: number, data: number[]): void {
+        let buf = pins.createBuffer(data.length + 1)
+        buf[0] = reg
+        for (let i = 0; i < data.length; i++) {
+            buf[i + 1] = data[i]
+        }
+        pins.i2cWriteBuffer(c4001Addr, buf)
+    }
+
+    function c4001ReadReg(reg: number, len: number): Buffer {
+        pins.i2cWriteNumber(c4001Addr, reg, NumberFormat.UInt8BE, true)
+        return pins.i2cReadBuffer(c4001Addr, len, false)
+    }
+
+    /**
+     * Initialize the DFRobot C4001 mmWave Radar sensor over I2C.
+     */
+    //% subcategory="C4001"
+    //% weight=100
+    //% blockId=c4001_init
+    //% block="C4001 setup mode %mode|at I2C %addr"
+    export function c4001_init(mode: C4001Mode, addr: C4001Address = C4001Address.Addr2A): void {
+        c4001Addr = addr
+        // Register 0x02 = sensor work mode (0x00 = Presence, 0x01 = Speed & Ranging)
+        c4001WriteReg(0x02, [mode])
+        basic.pause(100)
+        // Start sensor scanning (Register 0x01 = 0x01)
+        c4001WriteReg(0x01, [0x01])
+        basic.pause(100)
+    }
+
+    /**
+     * Configure detection range (in meters) and trigger sensitivity threshold for C4001.
+     */
+    //% subcategory="C4001"
+    //% weight=95
+    //% minMeters.min=0.6 minMeters.max=25 minMeters.defl=1.2
+    //% maxMeters.min=1.2 maxMeters.max=25 maxMeters.defl=12.0
+    //% threshold.min=1 threshold.max=100 threshold.defl=10
+    //% blockId=c4001_set_range
+    //% block="C4001 set range min %minMeters|m max %maxMeters|m threshold %threshold"
+    export function c4001_setRange(minMeters: number, maxMeters: number, threshold: number): void {
+        let minCm = Math.round(minMeters * 100)
+        let maxCm = Math.round(maxMeters * 100)
+        let trig = Math.round(threshold)
+        let buf = pins.createBuffer(7)
+        buf[0] = 0x04 // Range & threshold config register
+        buf.setNumber(NumberFormat.UInt16LE, 1, minCm)
+        buf.setNumber(NumberFormat.UInt16LE, 3, maxCm)
+        buf.setNumber(NumberFormat.UInt16LE, 5, trig)
+        pins.i2cWriteBuffer(c4001Addr, buf)
+        basic.pause(80)
+    }
+
+    /**
+     * Returns true if the C4001 detects human presence or a moving target over I2C.
+     */
+    //% subcategory="C4001"
+    //% weight=90
+    //% blockId=c4001_human_detected_i2c
+    //% block="C4001 human detected (I2C)"
+    export function c4001_humanDetected(): boolean {
+        let data = c4001ReadReg(0x10, 6)
+        return data.getNumber(NumberFormat.UInt8LE, 0) > 0
+    }
+
+    /**
+     * Returns true if the C4001 digital OUT pin detects presence (use when switch is set to UART).
+     */
+    //% subcategory="C4001"
+    //% weight=88
+    //% blockId=c4001_human_detected_pin
+    //% block="C4001 human detected on pin %pin"
+    export function c4001_humanDetectedPin(pin: DigitalPin): boolean {
+        return pins.digitalReadPin(pin) == 1
+    }
+
+    /**
+     * Get the distance to the detected target from C4001.
+     */
+    //% subcategory="C4001"
+    //% weight=85
+    //% blockId=c4001_get_distance
+    //% block="C4001 distance (%unit)"
+    export function c4001_getDistance(unit: C4001DistUnit): number {
+        let data = c4001ReadReg(0x10, 6)
+        let targets = data.getNumber(NumberFormat.UInt8LE, 0)
+        if (targets == 0) {
+            return 0
+        }
+        let distCm = data.getNumber(NumberFormat.UInt16LE, 3)
+        if (unit == C4001DistUnit.Centimeters) {
+            return distCm
+        }
+        return Math.round((distCm / 100.0) * 100) / 100
+    }
+
+    /**
+     * Get the speed of the detected target from C4001.
+     */
+    //% subcategory="C4001"
+    //% weight=80
+    //% blockId=c4001_get_speed
+    //% block="C4001 speed (%unit)"
+    export function c4001_getSpeed(unit: C4001SpeedUnit): number {
+        let data = c4001ReadReg(0x10, 6)
+        let targets = data.getNumber(NumberFormat.UInt8LE, 0)
+        if (targets == 0) {
+            return 0
+        }
+        let speedCms = Math.abs(data.getNumber(NumberFormat.Int16LE, 1))
+        if (unit == C4001SpeedUnit.CMS) {
+            return speedCms
+        }
+        let speedMs = speedCms / 100.0
+        if (unit == C4001SpeedUnit.MS) {
+            return Math.round(speedMs * 100) / 100
+        }
+        return Math.round(speedMs * 2.23694 * 10) / 10
+    }
+
+    /**
+     * Get target movement direction: -1 = approaching, 1 = moving away, 0 = stationary/none.
+     */
+    //% subcategory="C4001"
+    //% weight=75
+    //% blockId=c4001_get_direction
+    //% block="C4001 direction"
+    export function c4001_getDirection(): number {
+        let data = c4001ReadReg(0x10, 6)
+        if (data.getNumber(NumberFormat.UInt8LE, 0) == 0) {
+            return 0
+        }
+        let rawSpeed = data.getNumber(NumberFormat.Int16LE, 1)
+        if (rawSpeed < 0) {
+            return -1
+        } else if (rawSpeed > 0) {
+            return 1
+        }
+        return 0
+    }
+
+    /**
+     * Get the number of detected targets (0 or 1).
+     */
+    //% subcategory="C4001"
+    //% weight=70
+    //% blockId=c4001_target_count
+    //% block="C4001 target count"
+    export function c4001_targetCount(): number {
+        let data = c4001ReadReg(0x10, 6)
+        return data.getNumber(NumberFormat.UInt8LE, 0)
+    }
+
+    // -------------------------------------------------------------------------
+    // Essential microIoT Helper Blocks Mirrored Inside C4001 Sidebar Drawer
+    // -------------------------------------------------------------------------
+
+    /**
+     * Initialize OLED display for C4001 radar readouts.
+     */
+    //% subcategory="C4001"
+    //% weight=50
+    //% blockId=c4001_init_display
+    //% block="init device (OLED)"
+    export function c4001_initDisplay(): void {
+        microIoT_initDisplay()
+    }
+
+    /**
+     * Display text on the micro:IoT OLED screen.
+     */
+    //% subcategory="C4001"
+    //% weight=48
+    //% text.defl="Radar Ready"
+    //% line.min=0 line.max=7
+    //% blockId=c4001_oled_text
+    //% block="OLED show text %text|on line %line"
+    export function c4001_showText(line: number, text: string): void {
+        microIoT_showUserText(line, text)
+    }
+
+    /**
+     * Display a number (e.g., speed or distance) on the micro:IoT OLED screen.
+     */
+    //% subcategory="C4001"
+    //% weight=46
+    //% line.min=0 line.max=7
+    //% blockId=c4001_oled_number
+    //% block="OLED show number %n|on line %line"
+    export function c4001_showNumber(line: number, n: number): void {
+        microIoT_showUserNumber(line, n)
+    }
+
+    /**
+     * Set RGB LED color on the micro:IoT board (default P15).
+     */
+    //% subcategory="C4001"
+    //% weight=44
+    //% inlineInputMode=inline
+    //% start.min=0 start.max=40
+    //% stop.min=0 stop.max=40
+    //% rgb.shadow="colorNumberPicker"
+    //% blockId=c4001_led_color
+    //% block="pin %pin RGB %start to %stop show color %rgb"
+    export function c4001_setLedColor(pin: PIN, start: number, stop: number, rgb: number): void {
+        microIoT_setIndexColor(pin, start, stop, rgb)
+    }
+
+    /**
+     * Send an MQTT / iOS App webhook trigger when C4001 detects a target.
+     */
+    //% subcategory="C4001"
+    //% weight=42
+    //% blockId=c4001_send_mqtt
+    //% block="MQTT Send Message %Mess| to |%Topic"
+    export function c4001_sendMessage(Mess: string, Topic: TOPIC): void {
+        microIoT_SendMessage(Mess, Topic)
+    }
 
 }
